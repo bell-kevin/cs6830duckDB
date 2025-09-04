@@ -1,0 +1,138 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{caption}
+\hypersetup{colorlinks=true, urlcolor=blue, linkcolor=black}
+\sisetup{round-mode=places,round-precision=6,detect-weight=true,detect-family=true}
+
+\title{CS 6830 --- Module 2: DuckDB File Conversion and Performance Profiling}
+\author{Kevin Bell}
+\date{September 2025}
+
+\begin{document}
+\maketitle
+
+\section*{Purpose \& Goals}
+Explore how storage format affects query performance in DuckDB by: (1) running three queries against a compressed CSV, (2) converting that data to a DuckDB native table, (3) rerunning the same queries, and (4) profiling total execution time in both cases.
+
+\section*{Dataset}
+The file \texttt{test\_data.csv.gz} with total rows and the subset where \texttt{browserUsed='Chrome'}:
+\begin{itemize}
+  \item Total rows: \textbf{2,329,778}
+  \item Chrome rows: \textbf{654,404}
+\end{itemize}
+
+\section*{Method}
+\begin{enumerate}
+  \item Enabled profiling in DuckDB and executed the three required queries on the CSV file.
+  \item Created a temporary native table via \texttt{CREATE TABLE AS SELECT} from the CSV.
+  \item Reran the exact same three queries on the table.
+  \item Captured \emph{Total time} from DuckDB's profiler for each query.
+\end{enumerate}
+
+\paragraph{DuckDB setup (snippet).}
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small]
+PRAGMA enable_profiling;             -- show profiling after each query
+-- (Optionally: PRAGMA profiling_output='C:\duck_work\prof_*.json';)
+\end{lstlisting}
+
+\paragraph{Create the native table.}
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small]
+CREATE TABLE posts AS
+SELECT * FROM read_csv_auto('test_data.csv.gz');
+\end{lstlisting}
+
+\section*{Queries}
+For the CSV:
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small]
+-- A) CSV: select *
+SELECT * FROM 'test_data.csv.gz';
+
+-- B) CSV: count(*)
+SELECT COUNT(*) FROM 'test_data.csv.gz';
+
+-- C) CSV: count Chrome
+SELECT COUNT(*) FROM 'test_data.csv.gz'
+WHERE browserUsed = 'Chrome';
+\end{lstlisting}
+
+For the native table:
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small]
+-- D) TABLE: select *
+SELECT * FROM posts;
+
+-- E) TABLE: count(*)
+SELECT COUNT(*) FROM posts;
+
+-- F) TABLE: count Chrome
+SELECT COUNT(*) FROM posts
+WHERE browserUsed = 'Chrome';
+\end{lstlisting}
+
+\section*{Results}
+
+\subsection*{CSV timings and results}
+\begin{center}
+\begin{tabular}{@{}l r@{}}
+\toprule
+\textbf{Query} & \textbf{Total time (s)} \\
+\midrule
+A) \texttt{SELECT * FROM 'test\_data.csv.gz';} & 0.991916 \\
+B) \texttt{SELECT COUNT(*) FROM 'test\_data.csv.gz';} & 0.970334 \\
+C) \texttt{SELECT COUNT(*) ... WHERE browserUsed='Chrome';} & 7.119754 \\
+\midrule
+Count (B) & \textbf{2,329,778} \\
+Count (C, Chrome) & \textbf{654,404} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Native table timings and results}
+\begin{center}
+\begin{tabular}{@{}l r@{}}
+\toprule
+\textbf{Query} & \textbf{Total time (s)} \\
+\midrule
+D) \texttt{SELECT * FROM posts;} & 0.158919 \\
+E) \texttt{SELECT COUNT(*) FROM posts;} & 0.002517 \\
+F) \texttt{SELECT COUNT(*) ... WHERE browserUsed='Chrome';} & 0.008009 \\
+\midrule
+Count (E) & \textbf{2,329,778} \\
+Count (F, Chrome) & \textbf{654,404} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Comparison: speedups (CSV $\rightarrow$ Table)}
+\begin{center}
+\begin{tabular}{@{}l r@{}}
+\toprule
+\textbf{Query} & \textbf{Speedup} \\
+\midrule
+SELECT * & 6.24x \\
+COUNT(*) & 385.6x \\
+COUNT(*) WHERE browserUsed='Chrome' & 889.0x \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Observations.}
+\begin{itemize}
+  \item \texttt{COUNT(*)} is \textbf{385.6x} faster on the native table than on the CSV.
+  \item The selective count with a \texttt{WHERE} clause shows the largest gain (\textbf{889.0x}).
+  \item Even the full scan (\texttt{SELECT *}) benefits substantially (\textbf{6.24x}).
+\end{itemize}
+
+\section*{Notes on Reproducibility}
+\begin{itemize}
+  \item DuckDB CLI on Windows; profiling activated with \texttt{PRAGMA enable\_profiling}.
+  \item Native table created with \texttt{CREATE TABLE AS SELECT * FROM read\_csv\_auto('test\_data.csv.gz')}.
+  \item Timings can fluctuate across runs due to I/O caching and system load.
+\end{itemize}
+
+\end{document}
